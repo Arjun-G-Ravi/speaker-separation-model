@@ -35,8 +35,8 @@ def main():
     options = settings["evaluation"]
     archived = json.loads(project_path(options["reference_report"]).read_text())
     if archived["split"] != "validation":
-        raise ValueError("Expected the original midpoint validation report")
-    reference = archived["results"]["candidate"]
+        raise ValueError("Expected a midpoint validation report")
+    reference = archived["candidate"] if "candidate" in archived else archived["results"]["candidate"]
     candidate = evaluate_checkpoint(options["checkpoint"], options["device"], "validation")
     results = compare(reference, candidate)
     stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f")

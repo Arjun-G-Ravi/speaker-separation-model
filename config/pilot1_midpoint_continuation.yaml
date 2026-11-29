@@ -1,6 +1,6 @@
-resume: out/2026-11-22_19-11-56_022495/best.pt
-total_epochs: 50
+resume: out/2026-11-24_08-10-04_836673/best.pt
+total_epochs: 225
 evaluation:
-  checkpoint: out/2026-11-22_19-11-56_022495/best.pt
-  reference_report: logs/pilot1_midpoint_supervision_2026-11-21_22-41-59_738456/validation.json
+  checkpoint: out/2026-11-24_19-12-12_916029/best.pt
+  reference_report: logs/pilot1_midpoint_continuation_2026-11-24_18-33-59_683909/validation.json
   device: cuda

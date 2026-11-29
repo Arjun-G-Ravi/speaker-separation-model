@@ -38,7 +38,7 @@ def training_chart(rows):
     for field, color in [('train/si_sdr', '#67786b'), ('validation/si_sdr', '#11634b')]:
         points = ' '.join(f'{55 + i/max(1,len(rows)-1)*725:.2f},{y(r[field]):.2f}' for i,r in enumerate(rows))
         parts.append(f'<polyline points="{points}" fill="none" stroke="{color}" stroke-width="3"/>')
-    parts.append('<text x="55" y="250">Epoch 1</text>')
+    parts.append(f'<text x="55" y="250">Epoch {rows[0]["epoch"]}</text>')
     parts.append(f'<text x="670" y="250">Epoch {rows[-1]["epoch"]}</text></svg>')
     return ''.join(parts)
 
@@ -53,12 +53,17 @@ def main():
         'afrcnn': 'A-FRCNN',
         'conv_tasnet': 'Conv-TasNet',
         'early_split_afrcnn': 'Early-split A-FRCNN',
+        'pilot1_cross_speaker': 'Early-split A-FRCNN with cross-speaker refinement',
     }[state['config']['model']['name']]
     rate = state['config']['data']['sample_rate']
     data_root = project_path(state['config']['data']['root'])
     examples = []
     manifest_hashes = {}
-    for split in ('test', 'train'):
+    splits = ['test', 'train']
+    if SETTINGS.get('validation_examples', 0):
+        splits.insert(1, 'validation')
+    selection = ', '.join(f"{SETTINGS[f'{split}_examples']} {split}" for split in splits)
+    for split in splits:
         manifest_path = data_root / state['config']['data'][f'{split}_manifest']
         manifest_hashes[split] = digest(manifest_path)
         if manifest_hashes[split] != state['manifest_hashes'][split]:
@@ -74,8 +79,7 @@ def main():
                         handlers=[logging.StreamHandler(), logging.FileHandler(output/'inference.log')])
     LOGGER.info('Checkpoint %s; epoch %s; device %s', CHECKPOINT, state['next_epoch'], device)
     LOGGER.info('Output directory: %s', output)
-    LOGGER.info('Selected first %s test and %s train entries before inference',
-                SETTINGS['test_examples'], SETTINGS['train_examples'])
+    LOGGER.info('Selected first entries by split: %s', selection)
     (output/'config.yaml').write_text(yaml.safe_dump(SETTINGS))
     training = output / 'training'
     training.mkdir()
@@ -98,7 +102,7 @@ def main():
         'early_stopped':(run_logs/'result.json').exists() and last['epoch'] < state['config']['training']['epochs'] and last['epoch']-best['epoch'] >= state['config']['training']['early_stopping_patience'],
         'dataset_examples':counts, 'parameters':sum(p.numel() for p in model.parameters()),
         'inference_device':str(device), 'inference_precision':'float32',
-        'selection':f"First {SETTINGS['test_examples']} test and {SETTINGS['train_examples']} train entries; selected before inference",
+        'selection':f"First entries by split: {selection}",
         'crop_policy':'Full recording' if not MAX_SECONDS else f'Centered crop up to {MAX_SECONDS} seconds',
         'sample_rate':rate, 'python':platform.python_version(), 'torch':str(torch.__version__),
         'manifest_sha256':manifest_hashes,
@@ -147,7 +151,7 @@ def main():
         scores.append(result)
         LOGGER.info('%s example %d: %s', split, index+1, json.dumps(result))
     split_metrics = {}
-    for split in ('test', 'train'):
+    for split in splits:
         selected = [r for r in scores if r['split'] == split]
         split_metrics[split] = {
             'examples':len(selected),
@@ -165,16 +169,21 @@ def main():
         for speaker in range(1, model.sources + 1):
             panels.append(f'<div class="columns tracks"><div><h3>Speaker {speaker}</h3>{player(f"{folder}/reference_speaker_{speaker}.wav")}</div><div><h3>Speaker {speaker} · {result["speaker_si_sdr_db"][speaker-1]:.2f} dB</h3>{player(f"{folder}/predicted_speaker_{speaker}.wav")}</div></div>')
         panels.append('</section>')
+    split_summary = '<br>'.join(
+        f"{split.title()} preview: {metrics['mean_si_sdr_db']:.2f} dB SI-SDR · "
+        f"{metrics['mean_si_sdri_db']:.2f} dB improvement"
+        for split, metrics in split_metrics.items()
+    )
     document=f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inference preview · {html.escape(model_name)}</title>
 <style>body{{margin:0;background:#f4f3ec;color:#19332e;font:16px/1.6 'DejaVu Sans',sans-serif}}main{{max-width:1050px;margin:auto;padding:40px 24px}}h1,h2{{font-family:Georgia,serif;font-weight:400}}h1{{font-size:42px}}h2{{font-size:29px}}h3{{font-size:14px}}a{{color:#11634b;font-size:13px}}section{{border-top:1px solid #c9d2c8;margin-top:36px;padding-top:20px}}.columns{{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:24px}}.tracks{{border-top:1px solid #d4dcd4;padding:16px 0}}audio{{display:block;width:100%;margin:10px 0}}.id{{font-family:monospace;overflow-wrap:anywhere}}svg{{width:100%;background:#fffefa}}svg text{{font:12px monospace;fill:#19332e}}table{{border-collapse:collapse;width:100%}}td,th{{text-align:left;padding:10px;border-bottom:1px solid #d4dcd4}}.note{{background:#e3ece3;padding:18px}}@media(max-width:640px){{.columns{{grid-template-columns:1fr}}h1{{font-size:32px}}}}a:focus-visible{{outline:3px solid #a84928}}</style>
-<main><p class="id">{model_name.upper()} / TRAIN AND TEST LISTENING PREVIEW</p><h1>One mixture. {model.sources} estimated voices.</h1>
-<p>{SETTINGS['test_examples']} held-out test examples and {SETTINGS['train_examples']} training examples from run <span class="id">{state['run_id']}</span>, using its best checkpoint (epoch {state['next_epoch']}).</p>
-<div class="note"><strong>Test preview: {split_metrics['test']['mean_si_sdr_db']:.2f} dB SI-SDR · {split_metrics['test']['mean_si_sdri_db']:.2f} dB improvement.<br>Training preview: {split_metrics['train']['mean_si_sdr_db']:.2f} dB SI-SDR · {split_metrics['train']['mean_si_sdri_db']:.2f} dB improvement.</strong><br>Training examples contain speech used during training. Scores are reported separately by split. These small previews do not measure full-dataset performance. Outputs are reordered using references for comparison. Both predicted speakers receive the same playback gain, reduced when needed to prevent clipping. SI-SDR does not measure playback loudness or guarantee intelligibility.</div>
+<main><p class="id">{model_name.upper()} / LISTENING PREVIEW</p><h1>One mixture. {model.sources} estimated voices.</h1>
+<p>{selection} examples from run <span class="id">{state['run_id']}</span>, using its best checkpoint (epoch {state['next_epoch']}).</p>
+<div class="note"><strong>{split_summary}</strong><br>Training examples contain speech used during training. Scores are reported separately by split. These small previews do not measure full-dataset performance. Outputs are reordered using references for comparison. Both predicted speakers receive the same playback gain, reduced when needed to prevent clipping. SI-SDR does not measure playback loudness or guarantee intelligibility.</div>
 <h2>Training details</h2><table><tr><th>Dataset</th><td>{counts['train']} training / {counts['validation']} validation / {counts['test']} test mixtures</td></tr><tr><th>Completed epochs</th><td>{len(rows)}; early stopping: {details['early_stopped']}</td></tr><tr><th>Best validation SI-SDR</th><td>{best['validation/si_sdr']:.2f} dB, epoch {best['epoch']}</td></tr><tr><th>Final training / validation SI-SDR</th><td>{details['final_training_si_sdr_db']:.2f} / {last['validation/si_sdr']:.2f} dB</td></tr><tr><th>Logged epoch time</th><td>{details['logged_epoch_minutes']:.1f} minutes</td></tr><tr><th>Optimizer</th><td>Adam, initial learning rate {state['config']['training']['learning_rate']}, batch {state['config']['training']['batch_size']}, accumulation {state['config']['training']['accumulation_steps']}</td></tr><tr><th>Inference</th><td>{device}, float32, 8 kHz; complete recordings</td></tr></table>
 <p>Training uses random crops; validation uses full recordings. Preview policy: {details['crop_policy']}. Training: gray line; validation: green line. Vertical axis: SI-SDR in dB.</p>{chart}<p><a href="training/train.yaml">Training configuration</a> · <a href="training/details.json">Full training details</a> · <a href="training/metrics.jsonl">Raw training logs</a> · <a href="summary.json">Inference metrics</a></p>
 {''.join(panels)}</main></html>'''
     (output/'index.html').write_text(document)
-    report = ['# Train and test inference preview', '',
+    report = ['# Inference preview', '',
               f'Checkpoint: `{CHECKPOINT}` (epoch {state["next_epoch"]}).', '',
               details['selection'], f"Crop policy: {details['crop_policy']}.", '',
               'Training samples contain speech used during training; test samples are held out.',

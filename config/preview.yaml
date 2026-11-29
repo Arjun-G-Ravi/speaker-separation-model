@@ -1,6 +1,7 @@
-checkpoint: out/2026-11-17_22-15-33_654468/best.pt
+checkpoint: out/2026-11-24_19-12-12_916029/best.pt
 device: cpu
-test_examples: 3
-train_examples: 2
+test_examples: 5
+validation_examples: 5
+train_examples: 5
 max_seconds: null
-playback_gain_db: 48
+playback_gain_db: 0
